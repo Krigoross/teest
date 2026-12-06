@@ -1,19 +1,30 @@
-if(
-    match(host, "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}\\z"),
-    case(
-        source="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational"
-        AND match(
-            coalesce(ProcessGuid, ProcessGUID, SourceProcessGuid, SourceProcessGUID),
-            "(?i)^\\{?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\}?\\z"
-        ),
-        lower(trim(coalesce(ProcessGuid, ProcessGUID, SourceProcessGuid, SourceProcessGUID), "{}")),
-        source="XmlWinEventLog:Security" AND EventCode=4688
-        AND match(NewProcessId, "(?i)^(0x[0-9a-f]{1,8}|[0-9]{1,10})\\z"),
-        tostring(if(
-            like(lower(NewProcessId), "0x%"),
-            tonumber(substr(NewProcessId, 3), 16),
-            tonumber(NewProcessId)
-        ))
-    ),
-    null()
+index IN (windows_prod, windows_soc, windows_sites)
+sourcetype=XmlWinEventLog host="$host$"
+earliest=$pstree_from$ latest=$pstree_to$ EventCode=$pstree_code$
+(
+    (source="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" AND EventCode=1)
+    OR (source="XmlWinEventLog:Security" AND EventCode=4688)
 )
+| fields _time EventCode ProcessGuid ProcessGUID ParentProcessGuid ParentProcessGUID Image NewProcessId ProcessId NewProcessName
+| fields - _raw
+| head 5001
+| eventstats count AS creations
+| where creations<=5000
+| eval child_pid=lower(trim(NewProcessId)), parent_pid=lower(trim(ProcessId))
+| eval child=if(EventCode=1,
+       lower(trim(coalesce(ProcessGuid, ProcessGUID), "{}")),
+       tostring(if(like(child_pid,"0x%"),tonumber(substr(child_pid,3),16),tonumber(child_pid)))),
+       parent=if(EventCode=1,
+       lower(trim(coalesce(ParentProcessGuid, ParentProcessGUID), "{}")),
+       tostring(if(like(parent_pid,"0x%"),tonumber(substr(parent_pid,3),16),tonumber(parent_pid)))),
+       detail=coalesce(if(EventCode=1, Image, NewProcessName), "(image inconnue)")
+| where isnotnull(child) AND isnotnull(parent) AND child!=parent
+| dedup _time child parent
+| eventstats count AS lignes dc(child) AS processus_distincts
+| where EventCode=1 OR lignes=processus_distincts
+| sort 0 _time
+| eval parent="[".parent."]", child="[".child."]"
+| fields parent child detail
+| pstree parent=parent child=child detail=detail spaces=42
+| where isnotnull(mvfind(tree, "\\[$process_tree$\\]"))
+| table tree
