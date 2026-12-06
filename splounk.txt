@@ -1,0 +1,19 @@
+if(
+    match(host, "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}\\z"),
+    case(
+        source="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational"
+        AND match(
+            coalesce(ProcessGuid, ProcessGUID, SourceProcessGuid, SourceProcessGUID),
+            "(?i)^\\{?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\}?\\z"
+        ),
+        lower(trim(coalesce(ProcessGuid, ProcessGUID, SourceProcessGuid, SourceProcessGUID), "{}")),
+        source="XmlWinEventLog:Security" AND EventCode=4688
+        AND match(NewProcessId, "(?i)^(0x[0-9a-f]{1,8}|[0-9]{1,10})\\z"),
+        tostring(if(
+            like(lower(NewProcessId), "0x%"),
+            tonumber(substr(NewProcessId, 3), 16),
+            tonumber(NewProcessId)
+        ))
+    ),
+    null()
+)
