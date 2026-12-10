@@ -1,30 +1,62 @@
-index IN (windows_prod, windows_soc, windows_sites)
-sourcetype=XmlWinEventLog host="$host$"
-earliest=$pstree_from$ latest=$pstree_to$ EventCode=$pstree_code$
-(
-    (source="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" AND EventCode=1)
-    OR (source="XmlWinEventLog:Security" AND EventCode=4688)
-)
-| fields _time EventCode ProcessGuid ProcessGUID ParentProcessGuid ParentProcessGUID Image NewProcessId ProcessId NewProcessName
-| fields - _raw
-| head 5001
-| eventstats count AS creations
-| where creations<=5000
-| eval child_pid=lower(trim(NewProcessId)), parent_pid=lower(trim(ProcessId))
-| eval child=if(EventCode=1,
-       lower(trim(coalesce(ProcessGuid, ProcessGUID), "{}")),
-       tostring(if(like(child_pid,"0x%"),tonumber(substr(child_pid,3),16),tonumber(child_pid)))),
-       parent=if(EventCode=1,
-       lower(trim(coalesce(ParentProcessGuid, ParentProcessGUID), "{}")),
-       tostring(if(like(parent_pid,"0x%"),tonumber(substr(parent_pid,3),16),tonumber(parent_pid)))),
-       detail=coalesce(if(EventCode=1, Image, NewProcessName), "(image inconnue)")
-| where isnotnull(child) AND isnotnull(parent) AND child!=parent
-| dedup _time child parent
-| eventstats count AS lignes dc(child) AS processus_distincts
-| where EventCode=1 OR lignes=processus_distincts
-| sort 0 _time
-| eval parent="[".parent."]", child="[".child."]"
-| fields parent child detail
-| pstree parent=parent child=child detail=detail spaces=42
-| where isnotnull(mvfind(tree, "\\[$process_tree$\\]"))
-| table tree
+<form version="1.1" theme="light">
+<label>Investigation native · Arbre de processus</label>
+<description>Explore les parents et enfants observés pour le ProcessGuid sélectionné. Un parent hors fenêtre peut être recherché par son GUID.</description>
+<search id="graphe">
+<query>`process_tree_sysmon_scope` | fields _raw _time index source sourcetype host | spath | eval Poste=lower(coalesce(Computer,'winlog.computer_name',spath(_raw,"Event.System.Computer"))), Code=tonumber(coalesce(EventCode,event_code,'winlog.event_id','event.code',spath(_raw,"Event.System.EventID"))) | where Poste=lower($poste|s$) AND Code=1 | rex field=_raw "(?<XProcessGuid>(?is)<Data\b[^>]*\bName\s*=\s*[\x22\x27]ProcessGuid[\x22\x27][^>]*>[^<]*</Data>)" | rex field=_raw "(?<XParentProcessGuid>(?is)<Data\b[^>]*\bName\s*=\s*[\x22\x27]ParentProcessGuid[\x22\x27][^>]*>[^<]*</Data>)" | rex field=_raw "(?<XImage>(?is)<Data\b[^>]*\bName\s*=\s*[\x22\x27]Image[\x22\x27][^>]*>[^<]*</Data>)" | rex field=_raw "(?<XParentImage>(?is)<Data\b[^>]*\bName\s*=\s*[\x22\x27]ParentImage[\x22\x27][^>]*>[^<]*</Data>)" | rex field=_raw "(?<XProcessId>(?is)<Data\b[^>]*\bName\s*=\s*[\x22\x27]ProcessId[\x22\x27][^>]*>[^<]*</Data>)" | rex field=_raw "(?<XParentProcessId>(?is)<Data\b[^>]*\bName\s*=\s*[\x22\x27]ParentProcessId[\x22\x27][^>]*>[^<]*</Data>)" | rex field=_raw "(?<XCommandLine>(?is)<Data\b[^>]*\bName\s*=\s*[\x22\x27]CommandLine[\x22\x27][^>]*>[^<]*</Data>)" | rex field=_raw "(?<XUser>(?is)<Data\b[^>]*\bName\s*=\s*[\x22\x27]User[\x22\x27][^>]*>[^<]*</Data>)" | eval GUID=lower(replace(coalesce(ProcessGuid,'Event.EventData.ProcessGuid','winlog.event_data.ProcessGuid','process.entity_id',spath(XProcessGuid,"Data")),"[{}]","")), GUIDParent=lower(replace(coalesce(ParentProcessGuid,'Event.EventData.ParentProcessGuid','winlog.event_data.ParentProcessGuid','process.parent.entity_id',spath(XParentProcessGuid,"Data")),"[{}]","")), Image=coalesce(Image,'Event.EventData.Image','winlog.event_data.Image','process.executable',spath(XImage,"Data")), ImageParent=coalesce(ParentImage,'Event.EventData.ParentImage','winlog.event_data.ParentImage','process.parent.executable',spath(XParentImage,"Data")), PID=coalesce(ProcessId,'Event.EventData.ProcessId','winlog.event_data.ProcessId','process.pid',spath(XProcessId,"Data")), PIDParent=coalesce(ParentProcessId,'Event.EventData.ParentProcessId','winlog.event_data.ParentProcessId','process.parent.pid',spath(XParentProcessId,"Data")), Commande=coalesce(CommandLine,'Event.EventData.CommandLine','winlog.event_data.CommandLine','process.command_line',spath(XCommandLine,"Data")), Compte=coalesce(User,'Event.EventData.User','winlog.event_data.User','user.name',spath(XUser,"Data")) | eval Processus=replace(Image,"^.*\x5c",""), Parent=replace(ImageParent,"^.*\x5c","") | where match(GUID,"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z") | sort 0 +_time | dedup GUID | head 1501 | eval J=json_object(GUID,if(match(GUIDParent,"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z") AND GUIDParent!=GUID AND GUIDParent!="00000000-0000-0000-0000-000000000000",GUIDParent,null())), Enreg=json_object("g",GUID,"i",Processus,"p",PID,"pi",Parent,"pp",PIDParent,"t",_time,"c",Commande,"u",Compte) | eval Lien=substr(J,2,len(J)-2) | stats count AS Total values(Lien) AS Liens values(Enreg) AS Noeuds | eval Graphe="{".mvjoin(Liens,",")."}", Choisi=lower(replace($guid|s$,"[{}]","")), Poste=lower($poste|s$) | eval Message=case(NOT match(Poste,"^[a-z0-9][a-z0-9._-]{0,127}$"),"Sélectionne un poste précis.",NOT match(Choisi,"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z") OR Choisi="00000000-0000-0000-0000-000000000000","Sélectionne un ProcessGuid Sysmon valide.",Total>1500,"Limite de 1 500 processus dépassée. Réduis la période autour du processus.",Total=0 OR NOT json_has_key_exact(Graphe,Choisi),"Création du processus absente de la période sélectionnée.") | eval Volume=case(Total>1500,"Plus de 1 500", Total=1500,"1 500 · seuil atteint",true(),tostring(Total)), Graphe=if(isnull(Message),Graphe,null()) | eval a1=if(isnotnull(Choisi),json_extract_exact(Graphe,Choisi),null()), a2=if(isnotnull(a1),json_extract_exact(Graphe,a1),null()), a3=if(isnotnull(a2),json_extract_exact(Graphe,a2),null()), a4=if(isnotnull(a3),json_extract_exact(Graphe,a3),null()), a5=if(isnotnull(a4),json_extract_exact(Graphe,a4),null()), a6=if(isnotnull(a5),json_extract_exact(Graphe,a5),null()), a7=if(isnotnull(a6),json_extract_exact(Graphe,a6),null()), a8=if(isnotnull(a7),json_extract_exact(Graphe,a7),null()), a9=if(isnotnull(a8),json_extract_exact(Graphe,a8),null()), a10=if(isnotnull(a9),json_extract_exact(Graphe,a9),null()), a11=if(isnotnull(a10),json_extract_exact(Graphe,a10),null()), a12=if(isnotnull(a11),json_extract_exact(Graphe,a11),null()), a13=if(isnotnull(a12),json_extract_exact(Graphe,a12),null()) | eval Ascendants=mvappend(a1,a2,a3,a4,a5,a6,a7,a8,a9,a10,a11,a12), Noeuds=if(isnull(Message),Noeuds,"{}") | eval ArretAscendance=if(isnotnull(a13) AND json_has_key_exact(Graphe,a13),1,0) | fields Noeuds Graphe Choisi Ascendants ArretAscendance Message Volume Poste | mvexpand Noeuds | eval Courant=json_extract_exact(Noeuds,"g") | eval p1=if(isnotnull(Courant),json_extract_exact(Graphe,Courant),null()), p2=if(isnotnull(p1),json_extract_exact(Graphe,p1),null()), p3=if(isnotnull(p2),json_extract_exact(Graphe,p2),null()), p4=if(isnotnull(p3),json_extract_exact(Graphe,p3),null()), p5=if(isnotnull(p4),json_extract_exact(Graphe,p4),null()), p6=if(isnotnull(p5),json_extract_exact(Graphe,p5),null()), p7=if(isnotnull(p6),json_extract_exact(Graphe,p6),null()), p8=if(isnotnull(p7),json_extract_exact(Graphe,p7),null()), p9=if(isnotnull(p8),json_extract_exact(Graphe,p8),null()), p10=if(isnotnull(p9),json_extract_exact(Graphe,p9),null()), p11=if(isnotnull(p10),json_extract_exact(Graphe,p10),null()), p12=if(isnotnull(p11),json_extract_exact(Graphe,p11),null()), p13=if(isnotnull(p12),json_extract_exact(Graphe,p12),null()) | eval CheminParents=mvappend(p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12), Descendance=mvfind(CheminParents,"^".Choisi."\z"), Ascendance=mvfind(Ascendants,"^".coalesce(Courant,"-")."\z") | eventstats max(eval(if(p13=Choisi AND isnull(Descendance),1,0))) AS ArretDescendance | where isnotnull(Message) OR Courant=Choisi OR isnotnull(Descendance) OR isnotnull(Ascendance) | eval Ordre=mvjoin(mvappend(p12,p11,p10,p9,p8,p7,p6,p5,p4,p3,p2,p1,Courant),"/"), Niveau=coalesce(mvcount(CheminParents),0), Relation=case(isnotnull(Message),"",Courant=Choisi,"SÉLECTIONNÉ",isnotnull(Ascendance),"Ascendant",true(),"Descendant") | eval Indent=case(Niveau=1,"  └─ ", Niveau=2,"    └─ ", Niveau=3,"      └─ ", Niveau=4,"        └─ ", Niveau=5,"          └─ ", Niveau=6,"            └─ ", Niveau=7,"              └─ ", Niveau=8,"                └─ ", Niveau=9,"                  └─ ", Niveau=10,"                    └─ ", Niveau=11,"                      └─ ", Niveau=12,"                        └─ ",true(),""), Arbre=coalesce(Message,Indent.coalesce(json_extract_exact(Noeuds,"i"),"Inconnu")), PID=json_extract_exact(Noeuds,"p"), Parent=json_extract_exact(Noeuds,"pi"), PIDParent=json_extract_exact(Noeuds,"pp"), Instant=tonumber(json_extract_exact(Noeuds,"t")), Commande=json_extract_exact(Noeuds,"c"), Compte=json_extract_exact(Noeuds,"u"), ProcessGuid=Courant, ParentGUID=json_extract_exact(Graphe,Courant) | eval Heure=strftime(Instant,"%Y-%m-%d %H:%M:%S"), EtatParent=case(isnotnull(Message),null(),isnull(ParentGUID),"Parent non renseigné par Sysmon",json_has_key_exact(Graphe,ParentGUID),"Parent visible",true(),"Parent hors fenêtre ou événement absent"), Profondeur=case(isnotnull(Message),"—",ArretAscendance=1 OR ArretDescendance=1,"Limite de 12 générations atteinte",true(),"Jusqu’à 12 générations") | eval ActionParent=if(EtatParent="Parent hors fenêtre ou événement absent","Rechercher le parent",null()), DebutParent=max(0,floor(Instant)-604800), FinParent=ceil(Instant)+1 | sort 0 Ordre | table Relation Arbre PID Parent PIDParent Heure Compte Commande ProcessGuid Poste EtatParent ParentGUID ActionParent DebutParent FinParent Message Volume Profondeur</query>
+<earliest>$periode.earliest$</earliest>
+<latest>$periode.latest$</latest>
+</search>
+<fieldset submitButton="false">
+<input type="text" token="poste" searchWhenChanged="true">
+<label>Poste</label>
+</input>
+<input type="text" token="guid" searchWhenChanged="true">
+<label>ProcessGuid</label>
+</input>
+<input type="time" token="periode" searchWhenChanged="true">
+<label>Période</label>
+<default>
+<earliest>-5m</earliest>
+<latest>now</latest>
+</default>
+</input>
+</fieldset>
+<row>
+<panel>
+<table>
+<title>Couverture de la recherche</title>
+<search base="graphe">
+<query>| where Relation="SÉLECTIONNÉ" OR isnotnull(Message) | eval Diagnostic=coalesce(Message,EtatParent) | rename Diagnostic AS "État" Volume AS "Créations distinctes" ActionParent AS Suite</query>
+</search>
+<fields>["État","Créations distinctes","Profondeur","Suite"]</fields>
+<option name="count">1</option>
+<option name="drilldown">cell</option>
+<option name="wrap">true</option>
+<drilldown>
+<condition field="Suite">
+<link target="_blank">/app/search/invn_recherche_parent?form.poste=$row.Poste|u$&form.guid=$row.ParentGUID|u$&form.periode.earliest=$row.DebutParent|u$&form.periode.latest=$row.FinParent|u$</link>
+</condition>
+</drilldown>
+</table>
+</panel>
+</row>
+<row>
+<panel>
+<table>
+<title>Arbre du processus sélectionné</title>
+<search base="graphe">
+<query>| where isnull(Message) | rename ActionParent AS "Parent hors fenêtre"</query>
+</search>
+<fields>["Relation","Arbre","PID","Parent","PIDParent","Heure","Compte","Commande","ProcessGuid","Parent hors fenêtre"]</fields>
+<option name="count">25</option>
+<option name="drilldown">cell</option>
+<option name="wrap">true</option>
+<drilldown>
+<condition field="Parent hors fenêtre">
+<link target="_blank">/app/search/invn_recherche_parent?form.poste=$row.Poste|u$&form.guid=$row.ParentGUID|u$&form.periode.earliest=$row.DebutParent|u$&form.periode.latest=$row.FinParent|u$</link>
+</condition>
+</drilldown>
+</table>
+</panel>
+</row>
+</form>
