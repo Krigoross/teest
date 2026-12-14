@@ -69,3 +69,18 @@
 if(tonumber(coalesce(EventCode,spath(_raw,"EventCode"),spath(_raw,"Event.System.EventID"),spath(_raw,"winlog.event_id"),spath(_raw,"event.code")))=1 AND match(lower(coalesce(Computer,spath(_raw,"Computer"),spath(_raw,"Event.System.Computer"),spath(_raw,"winlog.computer_name"))),"^[a-z0-9][a-z0-9._-]{0,127}\z") AND match(lower(replace(coalesce(coalesce(ProcessGuid,spath(_raw,"ProcessGuid"),spath(_raw,"Event.EventData.ProcessGuid"),spath(_raw,"winlog.event_data.ProcessGuid"),spath(_raw,"process.entity_id")),if(match(_raw,"(?is)<Data\b[^>]*\bName\s*=\s*[\x22\x27]ProcessGuid[\x22\x27][^>]*>"),replace(_raw,"(?is)^.*?<Data\b[^>]*\bName\s*=\s*[\x22\x27]ProcessGuid[\x22\x27][^>]*>([^<]*)</Data>.*$","\1"),null())),"[{}]","")),"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z") AND lower(replace(coalesce(coalesce(ProcessGuid,spath(_raw,"ProcessGuid"),spath(_raw,"Event.EventData.ProcessGuid"),spath(_raw,"winlog.event_data.ProcessGuid"),spath(_raw,"process.entity_id")),if(match(_raw,"(?is)<Data\b[^>]*\bName\s*=\s*[\x22\x27]ProcessGuid[\x22\x27][^>]*>"),replace(_raw,"(?is)^.*?<Data\b[^>]*\bName\s*=\s*[\x22\x27]ProcessGuid[\x22\x27][^>]*>([^<]*)</Data>.*$","\1"),null())),"[{}]",""))!="00000000-0000-0000-0000-000000000000",
    "/app/search/invn_processus?form.poste=".lower(coalesce(Computer,spath(_raw,"Computer"),spath(_raw,"Event.System.Computer"),spath(_raw,"winlog.computer_name")))."&form.guid=".lower(replace(coalesce(coalesce(ProcessGuid,spath(_raw,"ProcessGuid"),spath(_raw,"Event.EventData.ProcessGuid"),spath(_raw,"winlog.event_data.ProcessGuid"),spath(_raw,"process.entity_id")),if(match(_raw,"(?is)<Data\b[^>]*\bName\s*=\s*[\x22\x27]ProcessGuid[\x22\x27][^>]*>"),replace(_raw,"(?is)^.*?<Data\b[^>]*\bName\s*=\s*[\x22\x27]ProcessGuid[\x22\x27][^>]*>([^<]*)</Data>.*$","\1"),null())),"[{}]",""))."&form.periode.earliest=".tostring(max(0,floor(_time)-90))."&form.periode.latest=".tostring(ceil(_time)+210),
    null())
+
+
+
+
+(index=index1 computerName=*) OR (index=index2 OR index=index3)
+| eval pc_name=lower(if(index="index1", computerName, host))
+| stats count AS total
+        count(eval(index="index1" AND sourcetype="agents")) AS logs_index1
+        dc(sourcetype) AS nb_sourcetypes
+        values(sourcetype) AS sourcetype_unique
+        BY pc_name
+| where logs_index1 > 0
+    AND total = logs_index1
+    AND nb_sourcetypes = 1
+| table pc_name logs_index1 nb_sourcetypes sourcetype_unique
