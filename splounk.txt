@@ -73,14 +73,17 @@ if(tonumber(coalesce(EventCode,spath(_raw,"EventCode"),spath(_raw,"Event.System.
 
 
 
-(index=index1 computerName=*) OR (index=index2 OR index=index3)
-| eval pc_name=lower(if(index="index1", computerName, host))
-| stats count AS total
-        count(eval(index="index1" AND sourcetype="agents")) AS logs_index1
-        dc(sourcetype) AS nb_sourcetypes
-        values(sourcetype) AS sourcetype_unique
+index=index1 computerName=*
+| eval host=computerName
+| fields index host sourcetype
+| tstats prestats=true append=true count
+    WHERE (index=index2 OR index=index3)
+    BY index host sourcetype
+| stats count AS n BY index host sourcetype
+| eval pc_name=lower(host)
+| stats sum(n) AS total
+        sum(eval(if(index="index1" AND sourcetype="agents",n,0))) AS logs_index1
         BY pc_name
-| where logs_index1 > 0
-    AND total = logs_index1
-    AND nb_sourcetypes = 1
+| where logs_index1>0 AND total=logs_index1
+| eval nb_sourcetypes=1, sourcetype_unique="agents"
 | table pc_name logs_index1 nb_sourcetypes sourcetype_unique
