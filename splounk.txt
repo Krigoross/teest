@@ -27,7 +27,6 @@
         max(lastTime) as lastTime
         values(app) as app
         values(src_category) as src_category
-        values(src) as all_src
         values(success_src) as src
         values(failed_src) as failed_src
         dc(success_src) as success_dc
@@ -41,9 +40,8 @@
     | `security_content_ctime(firstTime)`
     | `security_content_ctime(lastTime)`
     | `detect_password_spray_attack_behavior_on_user_filter`
-    | mvexpand all_src
-    | eval ip=all_src, compte=user, detection="ON_USER"
-    | fields ip compte detection
+    | eval compte=user, detection="ON_USER"
+    | fields compte detection
 ]
 | appendpipe [
     where auth_row=1
@@ -67,14 +65,11 @@
     | `security_content_ctime(lastTime)`
     | `detect_password_spray_attack_behavior_from_source_filter`
     | mvexpand all_users
-    | eval ip=src, compte=all_users, detection="FROM_SOURCE"
-    | fields ip compte detection
+    | eval compte=all_users, detection="FROM_SOURCE"
+    | fields compte detection
 ]
 | where isnotnull(detection)
-| stats dc(compte) as nb_comptes
-    values(compte) as comptes
-    values(detection) as detections
-    BY ip
-| eval correlation=if(mvcount(detections)=2,"OUI","NON")
-| table ip nb_comptes comptes detections correlation
-| sort 0 - nb_comptes
+| dedup compte
+| rename compte as user
+| table user
+| sort 0 user
