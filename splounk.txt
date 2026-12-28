@@ -76,3 +76,21 @@
 | eval connexion_reussie=if(nb_reussites>0,"OUI","NON")
 | table ip connexion_reussie
 | sort 0 ip
+
+
+
+
+
+
+| eval ip=coalesce(ip,src)
+| stats sum(count) as nb_tentatives
+    sum(success) as nb_reussites
+    sum(failure) as nb_echecs
+    values(detection) as detections
+    BY ip
+| where isnotnull(detections)
+| fillnull value=0 nb_tentatives nb_reussites nb_echecs
+| eval connexion_reussie=if(nb_reussites>0,"OUI","NON")
+| eval ip=replace(replace(ip,"[.]","[.]"),":","[:]")
+| table ip nb_tentatives nb_echecs nb_reussites connexion_reussie
+| sort 0 - nb_tentatives
