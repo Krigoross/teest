@@ -21,7 +21,6 @@
     success_user=if(action="success",user,null()),
     failed_user=if(action="failure",user,null()),
     auth_row=1
-
 | appendpipe [
     stats count
         min(firstTime) as firstTime
@@ -46,7 +45,6 @@
     | eval ip=all_src, compte=user, detection="ON_USER"
     | fields ip compte detection
 ]
-
 | appendpipe [
     where auth_row=1
     | stats count
@@ -72,6 +70,11 @@
     | eval ip=src, compte=all_users, detection="FROM_SOURCE"
     | fields ip compte detection
 ]
-
 | where isnotnull(detection)
-| stats values(detection) as detections BY ip compte
+| stats dc(compte) as nb_comptes
+    values(compte) as comptes
+    values(detection) as detections
+    BY ip
+| eval correlation=if(mvcount(detections)=2,"OUI","NON")
+| table ip nb_comptes comptes detections correlation
+| sort 0 - nb_comptes
