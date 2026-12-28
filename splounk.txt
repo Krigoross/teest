@@ -91,6 +91,11 @@
 | where isnotnull(detections)
 | fillnull value=0 nb_tentatives nb_reussites nb_echecs
 | eval connexion_reussie=if(nb_reussites>0,"OUI","NON")
+| iplocation ip
+| where isnull(Country) OR Country!="France"
+| eval Country=coalesce(Country,"Inconnu"),
+    City=coalesce(City,"Inconnue")
+| rename Country as pays City as ville
 | eval ip=replace(replace(ip,"[.]","[.]"),":","[:]")
-| table ip nb_tentatives nb_echecs nb_reussites connexion_reussie
+| table ip pays ville nb_tentatives nb_echecs nb_reussites connexion_reussie
 | sort 0 - nb_tentatives
