@@ -99,3 +99,92 @@
 | eval ip=replace(replace(ip,"[.]","[.]"),":","[:]")
 | table ip pays ville nb_tentatives nb_echecs nb_reussites connexion_reussie
 | sort 0 - nb_tentatives
+
+
+
+
+
+
+
+
+
+
+
+| tstats `security_content_summariesonly`
+    max(_time) as lastTime
+    min(_time) as firstTime
+    values(Authentication.user_category) as user_category
+    values(Authentication.src_category) as src_category
+    values(Authentication.app) as app
+    count
+    FROM datamodel=Authentication.Authentication
+    WHERE Authentication.user!="UNKNOWN"
+    BY Authentication.action Authentication.app
+       Authentication.authentication_method Authentication.dest
+       Authentication.signature Authentication.signature_id
+       Authentication.src Authentication.user
+| `drop_dm_object_name("Authentication")`
+| eval user=case(match(upper(user),"[a-zA-Z0-9]{3}"),upper(user),true(),null()),
+    src=upper(src),
+    success=if(action="success",count,0),
+    failure=if(action="failure",count,0),
+    success_src=if(action="success",src,null()),
+    failed_src=if(action="failure",src,null()),
+    success_user=if(action="success",user,null()),
+    failed_user=if(action="failure",user,null()),
+    auth_row=1
+| appendpipe [
+    stats count
+        min(firstTime) as firstTime
+        max(lastTime) as lastTime
+        values(app) as app
+        values(src_category) as src_category
+        values(success_src) as src
+        values(failed_src) as failed_src
+        dc(success_src) as success_dc
+        dc(failed_src) as failed_dc
+        dc(src) as src_dc
+        sum(failure) as failure
+        sum(success) as success
+        BY user
+    | where src_dc >= 10 AND 0.25 > (success/failure)
+        AND failed_dc > success_dc
+    | `security_content_ctime(firstTime)`
+    | `security_content_ctime(lastTime)`
+    | `detect_password_spray_attack_behavior_on_user_filter`
+    | mvexpand failed_src
+    | eval ip=failed_src, compte=user, detection="ON_USER"
+    | fields ip compte detection
+]
+| appendpipe [
+    where auth_row=1
+    | stats count
+        min(firstTime) as firstTime
+        max(lastTime) as lastTime
+        values(app) as app
+        values(src_category) as src_category
+        values(success_user) as user
+        values(failed_user) as failed_user
+        dc(success_user) as success_dc
+        dc(failed_user) as failed_dc
+        dc(user) as user_dc
+        sum(failure) as failure
+        sum(success) as success
+        BY src
+    | where user_dc >= 10 AND 0.25 > (success/failure)
+        AND failed_dc > success_dc
+    | `security_content_ctime(firstTime)`
+    | `security_content_ctime(lastTime)`
+    | `detect_password_spray_attack_behavior_from_source_filter`
+    | mvexpand failed_user
+    | eval ip=src, compte=failed_user, detection="FROM_SOURCE"
+    | fields ip compte detection
+]
+| where isnotnull(detection)
+| dedup compte ip
+| iplocation ip
+| where isnotnull(Country) AND Country!="" AND Country!="France"
+| stats values(Country) as pays BY compte
+| rename compte as user
+| table user pays
+| sort 0 user
