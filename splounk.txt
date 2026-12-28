@@ -188,3 +188,22 @@
 | rename compte as user
 | table user pays
 | sort 0 user
+
+
+
+| eval ip=coalesce(ip,src),
+    compte=coalesce(compte,user)
+| stats sum(success) as nb_reussites
+    values(detection) as detections
+    BY compte ip
+| where isnotnull(detections)
+| fillnull value=0 nb_reussites
+| iplocation ip
+| where isnotnull(Country) AND Country!="" AND Country!="France"
+| stats values(Country) as pays
+    sum(nb_reussites) as nb_reussites
+    BY compte
+| eval connexion_reussie=if(nb_reussites>0,"OUI","NON")
+| rename compte as user
+| table user pays nb_reussites connexion_reussie
+| sort 0 user
