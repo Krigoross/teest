@@ -67,7 +67,12 @@
     | eval ip=src, detection="FROM_SOURCE"
     | fields ip detection
 ]
-| where isnotnull(detection)
-| dedup ip
-| table ip
+| eval ip=coalesce(ip,src)
+| stats sum(success) as nb_reussites
+    values(detection) as detections
+    BY ip
+| where isnotnull(detections)
+| fillnull value=0 nb_reussites
+| eval connexion_reussie=if(nb_reussites>0,"OUI","NON")
+| table ip connexion_reussie
 | sort 0 ip
